@@ -72,6 +72,7 @@
           <p class="eyebrow">You're on the list</p>
           <p class="pos">#<span id="pos">0</span></p>
           <p class="small" id="done-note">Watch your inbox. Move up by sharing your link.</p>
+          <p class="small" id="ref-stat" hidden></p>
           <div class="share">
             <input id="share-url" readonly aria-label="Your share link">
             <button class="btn" type="button" id="copy">Copy</button>
@@ -312,19 +313,34 @@
   const ref = new URLSearchParams(location.search).get("ref") || "";
   const form = document.getElementById("form"), msg = document.getElementById("msg"), btn = document.getElementById("submit");
 
-  const showDone = (position, already) => {
+  const KEY = "cpo-pos", CODE_KEY = "cpo-ref";
+  const showReferrals = n => {
+    if (typeof n !== "number") return;
+    const el = document.getElementById("ref-stat");
+    el.textContent = n === 1 ? "1 person has joined with your link." : `${fmt(n)} people have joined with your link.`;
+    el.hidden = false;
+  };
+
+  const showDone = (position, already, refCode, referrals) => {
     document.getElementById("form-wrap").style.display = "none";
     document.getElementById("done").classList.add("on");
     document.getElementById("pos").textContent = fmt(position);
     if (already) document.getElementById("done-note").textContent = "You were already on the list. Share your link to bring people in.";
-    const link = `${location.origin}/?ref=${position}`;
+    const link = `${location.origin}/?ref=${encodeURIComponent(refCode || position)}`;
     document.getElementById("share-url").value = link;
     const text = `I'm #${position} on the list for the first CryptoPublicOffering™: $FIRM™ on Solana. Get in early:`;
     document.getElementById("tweet").href = `https://x.com/intent/post?text=${encodeURIComponent(text)}&url=${encodeURIComponent(link)}`;
-    try { localStorage.setItem("cpo-pos", String(position)); } catch {}
+    try { localStorage.setItem(KEY, String(position)); if (refCode) localStorage.setItem(CODE_KEY, refCode); } catch {}
+    showReferrals(referrals);
   };
 
-  try { const p = localStorage.getItem("cpo-pos"); if (p) showDone(Number(p), true); } catch {}
+  try {
+    const p = localStorage.getItem(KEY), code = localStorage.getItem(CODE_KEY);
+    if (p) {
+      showDone(Number(p), true, code || "");
+      if (code) fetch(`/api/waitlist/referrals?code=${encodeURIComponent(code)}`).then(r => r.ok ? r.json() : null).then(d => d && showReferrals(d.referrals)).catch(() => {});
+    }
+  } catch {}
 
   document.getElementById("copy").addEventListener("click", async e => {
     const v = document.getElementById("share-url").value;
@@ -345,7 +361,7 @@
       const d = await r.json();
       if (!d.ok) throw new Error(d.error || "Something went wrong. Try again.");
       if (!d.already) setCount(d.position);
-      showDone(d.position, d.already);
+      showDone(d.position, d.already, d.refCode, d.referrals);
     } catch (err) {
       if (window.firmamentRecaptchaReset) window.firmamentRecaptchaReset();
       msg.className = "msg err"; msg.textContent = err.message || "Something went wrong. Try again.";

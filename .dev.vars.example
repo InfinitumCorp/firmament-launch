@@ -4,3 +4,6 @@
 # Do not use reCAPTCHA Enterprise. Never commit real values.
 RECAPTCHA_SITE_KEY=
 RECAPTCHA_SECRET_KEY=
+
+# Referral codes stay off until this is non-empty. Any long random string. Never commit a real value.
+REFERRAL_SECRET=

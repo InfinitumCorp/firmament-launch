@@ -2,14 +2,26 @@
 //   firmwallet.app (+www)   -> public/wallet/  ($FIRM Wallet™ early access)
 //   everything else         -> public/network/ ($Firmament Network™ CPO™)
 // /shared/* is served as-is to both. Each site has its own waitlist in KV.
-//   POST /api/waitlist        { email, wallet?, ref?, recaptchaToken? } -> { ok, position, already }
+//   POST /api/waitlist        { email, wallet?, ref?, recaptchaToken? }
+//                             -> { ok, position, already, refCode?, referrals? }
 //   GET  /api/waitlist/count  -> { count }
 //   GET  /api/waitlist/config -> { recaptchaSiteKey }  (null unless both keys are set)
+//   GET  /api/waitlist/referrals?code=<refCode> -> { referrals }
 //
 // Classic reCAPTCHA (not Enterprise) runs only when RECAPTCHA_SITE_KEY and
 // RECAPTCHA_SECRET_KEY are both set. Otherwise signup behavior is unchanged.
+// Referral codes and credit run only when REFERRAL_SECRET is set (see src/referral.js).
+// There is deliberately no lookup by email: only the holder of a code can read its count.
 
 import { recaptchaKeys, verifyRecaptchaToken } from "./recaptcha.js";
+import {
+  creditReferrer,
+  issueReferralCode,
+  isReferralCode,
+  referralCount,
+  referralSecret,
+  resolveReferralCode,
+} from "./referral.js";
 
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,24}$/;
 const SOL_ADDR = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -36,6 +48,16 @@ export default {
     if (url.pathname === "/api/waitlist/config" && request.method === "GET") {
       const keys = recaptchaKeys(env);
       return json({ recaptchaSiteKey: keys ? keys.site : null });
+    }
+
+    if (url.pathname === "/api/waitlist/referrals" && request.method === "GET") {
+      const secret = referralSecret(env);
+      const code = url.searchParams.get("code") || "";
+      if (!secret) return json({ ok: false, error: "Referrals are not enabled." }, 404);
+      if (!isReferralCode(code)) return json({ ok: false, error: "Invalid referral code." }, 400);
+      const position = await resolveReferralCode(env.WAITLIST, secret, site, code);
+      if (!position) return json({ ok: false, error: "Unknown referral code." }, 404);
+      return json({ ok: true, referrals: await referralCount(env.WAITLIST, site, position) });
     }
 
     if (url.pathname === "/api/waitlist" && request.method === "POST") {
@@ -75,17 +97,31 @@ export default {
         }
       }
 
+      const secret = referralSecret(env);
+      const withReferral = async (position) => {
+        if (!secret) return {};
+        return {
+          refCode: await issueReferralCode(env.WAITLIST, secret, site, position),
+          referrals: await referralCount(env.WAITLIST, site, position),
+        };
+      };
+
       const key = `${site}:email:${email}`;
       const existing = await env.WAITLIST.get(key, "json");
-      if (existing) return json({ ok: true, already: true, position: existing.position });
+      if (existing) {
+        return json({ ok: true, already: true, position: existing.position, ...(await withReferral(existing.position)) });
+      }
 
       const position = (await getCount()) + 1;
+      const ref = String(body.ref || "").slice(0, 64);
+      const referredBy = secret && ref ? await resolveReferralCode(env.WAITLIST, secret, site, ref) : null;
       await env.WAITLIST.put(
         key,
         JSON.stringify({
           email,
           wallet: wallet || null,
-          ref: String(body.ref || "").slice(0, 64) || null,
+          ref: ref || null,
+          referredBy: referredBy && referredBy !== position ? referredBy : null,
           position,
           country: request.cf?.country || null,
           host: url.hostname,
@@ -93,7 +129,8 @@ export default {
         })
       );
       await env.WAITLIST.put(countKey, String(position));
-      return json({ ok: true, already: false, position });
+      if (referredBy && referredBy !== position) await creditReferrer(env.WAITLIST, site, referredBy);
+      return json({ ok: true, already: false, position, ...(await withReferral(position)) });
     }
 
     if (url.pathname.startsWith("/api/")) return json({ ok: false, error: "Not found." }, 404);

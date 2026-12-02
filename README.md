@@ -31,9 +31,10 @@ npm run deploy   # deploy to Cloudflare (wrangler deploy)
 
 | Method and path | What it does |
 |---|---|
-| `POST /api/waitlist` | Body `{ email, wallet?, ref?, recaptchaToken? }`. Returns `{ ok, position, already }`. Emails are deduplicated case-insensitively. `wallet` is accepted on firmnetwork.app only and must be a Solana address. `recaptchaToken` is required only when both reCAPTCHA keys below are set. |
+| `POST /api/waitlist` | Body `{ email, wallet?, ref?, recaptchaToken? }`. Returns `{ ok, position, already }`, plus `{ refCode, referrals }` when referrals are on (see below). Emails are deduplicated case-insensitively. `wallet` is accepted on firmnetwork.app only and must be a Solana address. `recaptchaToken` is required only when both reCAPTCHA keys below are set. |
 | `GET /api/waitlist/count` | Returns `{ count }` for the site you call it on. |
 | `GET /api/waitlist/config` | Returns `{ recaptchaSiteKey }` for the pages, or `{ recaptchaSiteKey: null }` when protection is off. Never returns the secret. |
+| `GET /api/waitlist/referrals?code=<refCode>` | Returns `{ ok, referrals }`: how many new signups used that code. 400 for a malformed code, 404 for an unknown code or when referrals are off. |
 
 The hostname picks the list. Signups are stored in the `WAITLIST` KV namespace as
 `network:email:<address>` or `wallet:email:<address>`, with running totals in
@@ -42,6 +43,22 @@ The hostname picks the list. Signups are stored in the `WAITLIST` KV namespace a
 ```bash
 npx wrangler kv key list --binding WAITLIST --remote
 ```
+
+## Referrals (optional)
+
+Turn on by setting one Worker secret: `npx wrangler secret put REFERRAL_SECRET` (any long random string,
+e.g. `openssl rand -base64 32`). Never commit it. Until it is set, signups return no code and nothing is credited.
+
+- Each signup gets a `refCode`: 22 characters of HMAC-SHA256 over `<site>:<position>`. It reveals nothing
+  about the person and cannot be forged without the secret. The pages share `/?ref=<refCode>`.
+- A **new** signup that arrives with a valid code for the same site adds one to the referrer's counter.
+  Repeat signups, raw positions (old `?ref=12` links), forged codes and the other site's codes earn nothing;
+  the raw `ref` is still stored on the row for reference.
+- There is no lookup by email, on purpose. Only the holder of a code can read its count. Someone who signs up
+  again with the same email gets their code back, the same way they already get their position back.
+- KV keys: `<site>:refcode:<code>` → position, `<site>:refs:<position>` → count, and `referredBy` on the
+  referred signup's row. Counters use read-then-write, like the signup total, so two signups in the same
+  instant can under-count by one.
 
 ## Spam protection (optional)
 
