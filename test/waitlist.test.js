@@ -324,3 +324,27 @@ describe("hardening: methods, headers, ref sanitizing", () => {
     assert.equal(saved.ref, "babcb_1.2-x");
   });
 });
+
+describe("hardening: byte-size cap and static security headers", () => {
+  test("multi-byte body over 4096 bytes (but under 4096 chars) gets 413", async () => {
+    const env = testEnv();
+    const res = await call(env, "/api/waitlist", {
+      method: "POST",
+      body: { email: "m@example.com", ref: "é".repeat(2100) },
+    });
+    assert.equal(res.status, 413);
+    assert.equal(env.WAITLIST.store.size, 0);
+  });
+
+  test("static pages on both sites carry security headers", async () => {
+    for (const host of ["firmnetwork.app", "firmwallet.app"]) {
+      const res = await call(testEnv(), "/", { host });
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get("x-frame-options"), "DENY");
+      assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+      assert.equal(res.headers.get("referrer-policy"), "strict-origin-when-cross-origin");
+    }
+    const shared = await call(testEnv(), "/shared/x.css");
+    assert.equal(shared.headers.get("x-frame-options"), "DENY");
+  });
+});

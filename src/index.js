@@ -21,6 +21,15 @@ const json = (body, status = 200) =>
     headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" },
   });
 
+const withSecurityHeaders = (res) => {
+  const out = new Response(res.body, res);
+  out.headers.set("x-content-type-options", "nosniff");
+  out.headers.set("referrer-policy", "strict-origin-when-cross-origin");
+  out.headers.set("x-frame-options", "DENY");
+  out.headers.set("permissions-policy", "camera=(), microphone=(), geolocation=()");
+  return out;
+};
+
 const siteFor = (host) => (host.includes("firmwallet") ? "wallet" : "network");
 
 export default {
@@ -45,7 +54,7 @@ export default {
       let body;
       try {
         const raw = await request.text();
-        if (raw.length > MAX_BODY_BYTES) return json({ ok: false, error: "Request too large." }, 413);
+        if (new TextEncoder().encode(raw).length > MAX_BODY_BYTES) return json({ ok: false, error: "Request too large." }, 413);
         body = JSON.parse(raw);
       } catch {
         return json({ ok: false, error: "Invalid request." }, 400);
@@ -112,10 +121,10 @@ export default {
       });
     }
     if (url.pathname.startsWith("/api/")) return json({ ok: false, error: "Not found." }, 404);
-    if (url.pathname.startsWith("/shared/") || url.pathname === "/404.html") return env.ASSETS.fetch(request);
+    if (url.pathname.startsWith("/shared/") || url.pathname === "/404.html") return withSecurityHeaders(await env.ASSETS.fetch(request));
 
     const rewritten = new URL(url);
     rewritten.pathname = `/${site}${url.pathname}`;
-    return env.ASSETS.fetch(new Request(rewritten, request));
+    return withSecurityHeaders(await env.ASSETS.fetch(new Request(rewritten, request)));
   },
 };
