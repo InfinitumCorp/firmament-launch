@@ -348,3 +348,28 @@ describe("hardening: byte-size cap and static security headers", () => {
     assert.equal(shared.headers.get("x-frame-options"), "DENY");
   });
 });
+
+describe("hardening: same-origin check", () => {
+  const post = (env, origin) =>
+    call(env, "/api/waitlist", {
+      method: "POST",
+      body: { email: "origin@example.com" },
+      headers: origin === undefined ? {} : { origin },
+    });
+
+  test("cross-origin POST is rejected with 403 and stores nothing", async () => {
+    const env = testEnv();
+    const res = await post(env, "https://evil.example");
+    assert.equal(res.status, 403);
+    assert.equal(env.WAITLIST.store.size, 0);
+  });
+
+  test("malformed Origin is rejected", async () => {
+    assert.equal((await post(testEnv(), "not a url")).status, 403);
+  });
+
+  test("same-origin and no-Origin POSTs succeed", async () => {
+    assert.equal((await post(testEnv(), "https://firmnetwork.app")).status, 200);
+    assert.equal((await post(testEnv())).status, 200);
+  });
+});
