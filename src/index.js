@@ -49,6 +49,12 @@ export default {
     }
 
     if (url.pathname === "/api/waitlist" && request.method === "POST") {
+      const origin = request.headers.get("origin");
+      if (origin) {
+        let originHost = "";
+        try { originHost = new URL(origin).hostname; } catch { /* invalid origin */ }
+        if (originHost !== url.hostname) return json({ ok: false, error: "Forbidden." }, 403);
+      }
       const declared = Number(request.headers.get("content-length") || 0);
       if (declared > MAX_BODY_BYTES) return json({ ok: false, error: "Request too large." }, 413);
       let body;
