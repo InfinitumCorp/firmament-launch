@@ -12,6 +12,7 @@
 import { recaptchaKeys, verifyRecaptchaToken } from "./recaptcha.js";
 
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,24}$/;
+const MAX_BODY_BYTES = 4096;
 const SOL_ADDR = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 const json = (body, status = 200) =>
@@ -39,10 +40,17 @@ export default {
     }
 
     if (url.pathname === "/api/waitlist" && request.method === "POST") {
+      const declared = Number(request.headers.get("content-length") || 0);
+      if (declared > MAX_BODY_BYTES) return json({ ok: false, error: "Request too large." }, 413);
       let body;
       try {
-        body = await request.json();
+        const raw = await request.text();
+        if (raw.length > MAX_BODY_BYTES) return json({ ok: false, error: "Request too large." }, 413);
+        body = JSON.parse(raw);
       } catch {
+        return json({ ok: false, error: "Invalid request." }, 400);
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
         return json({ ok: false, error: "Invalid request." }, 400);
       }
       const email = String(body.email || "").trim().toLowerCase();

@@ -281,3 +281,21 @@ describe("waitlist reCAPTCHA", { concurrency: 1 }, () => {
     assert.doesNotMatch(server, /CreateAssessment/);
   });
 });
+
+describe("waitlist request hardening", () => {
+  for (const bad of [null, [], 42, "str"]) {
+    test(`rejects non-object JSON body ${JSON.stringify(bad)} with 400`, async () => {
+      const res = await call(testEnv(), "/api/waitlist", { method: "POST", body: bad });
+      assert.equal(res.status, 400);
+    });
+  }
+  test("rejects oversized bodies with 413 and stores nothing", async () => {
+    const env = testEnv();
+    const res = await call(env, "/api/waitlist", {
+      method: "POST",
+      body: { email: "a@example.com", ref: "x".repeat(10000) },
+    });
+    assert.equal(res.status, 413);
+    assert.equal(env.WAITLIST.store.size, 0);
+  });
+});
