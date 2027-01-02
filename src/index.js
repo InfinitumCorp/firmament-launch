@@ -12,12 +12,13 @@
 import { recaptchaKeys, verifyRecaptchaToken } from "./recaptcha.js";
 
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,24}$/;
+const MAX_BODY_BYTES = 4096;
 const SOL_ADDR = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" },
   });
 
 const siteFor = (host) => (host.includes("firmwallet") ? "wallet" : "network");
@@ -39,10 +40,17 @@ export default {
     }
 
     if (url.pathname === "/api/waitlist" && request.method === "POST") {
+      const declared = Number(request.headers.get("content-length") || 0);
+      if (declared > MAX_BODY_BYTES) return json({ ok: false, error: "Request too large." }, 413);
       let body;
       try {
-        body = await request.json();
+        const raw = await request.text();
+        if (raw.length > MAX_BODY_BYTES) return json({ ok: false, error: "Request too large." }, 413);
+        body = JSON.parse(raw);
       } catch {
+        return json({ ok: false, error: "Invalid request." }, 400);
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
         return json({ ok: false, error: "Invalid request." }, 400);
       }
       const email = String(body.email || "").trim().toLowerCase();
@@ -85,7 +93,7 @@ export default {
         JSON.stringify({
           email,
           wallet: wallet || null,
-          ref: String(body.ref || "").slice(0, 64) || null,
+          ref: String(body.ref ?? "").replace(/[^A-Za-z0-9_.\-]/g, "").slice(0, 64) || null,
           position,
           country: request.cf?.country || null,
           host: url.hostname,
@@ -96,6 +104,13 @@ export default {
       return json({ ok: true, already: false, position });
     }
 
+    if (url.pathname === "/api/waitlist" || url.pathname === "/api/waitlist/count" || url.pathname === "/api/waitlist/config") {
+      const allow = url.pathname === "/api/waitlist" ? "POST" : "GET";
+      return new Response(JSON.stringify({ ok: false, error: "Method not allowed." }), {
+        status: 405,
+        headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", allow },
+      });
+    }
     if (url.pathname.startsWith("/api/")) return json({ ok: false, error: "Not found." }, 404);
     if (url.pathname.startsWith("/shared/") || url.pathname === "/404.html") return env.ASSETS.fetch(request);
 
